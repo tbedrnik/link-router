@@ -13,12 +13,13 @@ It's a Swift Package with no dependencies. `build.sh` wraps the executable in an
 | File | Responsibility |
 |---|---|
 | `Sources/LinkRouter/main.swift` | CLI debug flags (`--match`, `--profiles`, `--compose`), then starts `NSApplication` |
-| `Sources/LinkRouter/App.swift` | `AppDelegate`: Apple Event URL handler, routing decision, menu bar menu |
+| `Sources/LinkRouter/App.swift` | `AppDelegate`: Apple Event URL handler, routing decision, `link-router://` commands, global hotkey setup, menu bar menu |
 | `Sources/LinkRouter/Config.swift` | `Config` / `Rule` / `Target` / `MailAccount` models, `Pattern` matching, `ConfigStore` (load, append rule, starter config) |
 | `Sources/LinkRouter/Browsers.swift` | Chrome profile discovery and cache, list of other known browsers, `Launcher` (builds the launch args) |
-| `Sources/LinkRouter/Picker.swift` | Link picker: model, panel, key handling, building a rule by clicking URL segments, card views |
+| `Sources/LinkRouter/Picker.swift` | Link picker (also the no-link "new window" mode): model, panel, key handling, building a rule by clicking URL segments, card views |
+| `Sources/LinkRouter/HotKey.swift` | Parses the config's `hotkey` string and registers it with Carbon's `RegisterEventHotKey` |
 | `Sources/LinkRouter/Mail.swift` | `mailto:` parsing, compose URL templating, mail picker |
-| `Info.plist` | Bundle ID `cz.bedrnik.LinkRouter`, URL schemes, `LSUIElement` |
+| `Info.plist` | Bundle ID `cz.bedrnik.LinkRouter`, URL schemes (`http`, `https`, `mailto`, `link-router`), `LSUIElement`, Apple Events usage string |
 | `build.sh` | Release build, assembles `build/Link Router.app`, ad-hoc signs it; `--install` copies to `~/Applications` and restarts |
 
 ## Build and check
@@ -49,7 +50,9 @@ Logs: `log stream --predicate 'subsystem == "cz.bedrnik.LinkRouter"'`.
 - **Opening with arguments uses `createsNewApplicationInstance`**, which works like `open -na`. The running browser receives the args through its single-instance handoff. Plain `open` with a URL can't pass flags.
 - **The URL handler is registered in `applicationWillFinishLaunching`** so the URL that cold-launches the app isn't lost.
 - **`ConfigStore.append` edits the JSON as an untyped dictionary** to keep keys the user added by hand. Don't round-trip through `Config`.
-- **The config is reread on every link.** No caching or file watching is needed.
+- **The config is reread on every link.** No caching or file watching is needed. The exception is `hotkey`, which is registered once at launch.
+- **A new window is `Launcher.open(nil, …)`.** Chromium browsers get `--new-window`, Firefox an empty handoff, and a running Safari an Apple Event (`NSAppleEventsUsageDescription` must stay in `Info.plist` or macOS refuses it).
+- **The global hotkey uses Carbon on purpose.** `RegisterEventHotKey` needs no Accessibility permission, unlike an `NSEvent` global monitor.
 - Picker key handling uses raw `keyCode`s (US layout positions). The `digitKeys` map lives in `Picker.swift`.
 
 ## Conventions

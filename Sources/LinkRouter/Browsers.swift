@@ -141,12 +141,14 @@ struct BrowserApp: Identifiable {
 }
 
 enum Browsers {
-    private static let known: [(id: String, privateFlag: String?)] = [
-        ("com.apple.Safari", nil),
-        ("org.mozilla.firefoxdeveloperedition", "-private-window"),
-        ("org.mozilla.firefox", "-private-window"),
-        ("com.brave.Browser", "--incognito"),
-        ("com.microsoft.edgemac", "--inprivate"),
+    /// `newWindow`: arguments that make a running browser open a new window when there's no link.
+    /// Firefox opens one for an empty handoff. Safari has no flag and gets an Apple Event instead (see `Launcher`).
+    private static let known: [(id: String, privateFlag: String?, newWindow: [String]?)] = [
+        ("com.apple.Safari", nil, nil),
+        ("org.mozilla.firefoxdeveloperedition", "-private-window", []),
+        ("org.mozilla.firefox", "-private-window", []),
+        ("com.brave.Browser", "--incognito", ["--new-window"]),
+        ("com.microsoft.edgemac", "--inprivate", ["--new-window"]),
     ]
 
     static func installed(hidden: [String]) -> [BrowserApp] {
@@ -161,10 +163,15 @@ enum Browsers {
     static func privateFlag(for bundleID: String) -> String? {
         known.first { $0.id == bundleID }?.privateFlag
     }
+
+    static func newWindowArgs(for bundleID: String) -> [String]? {
+        known.first { $0.id == bundleID }?.newWindow
+    }
 }
 
 enum Launcher {
-    static func open(_ url: URL, in target: Target) {
+    /// Opens `url` in `target`, or a new window there when `url` is nil.
+    static func open(_ url: URL?, in target: Target) {
         let ws = NSWorkspace.shared
         guard let appURL = ws.urlForApplication(withBundleIdentifier: target.app) else {
             return fail("\(target.app) is not installed.")
@@ -185,23 +192,46 @@ enum Launcher {
                     a.append("--profile-directory=\(dir)")
                 }
                 if target.private == true { a.append("--incognito") }
+                if url == nil { a.append("--new-window") }
                 args = a
             }
         } else if target.private == true, let flag = Browsers.privateFlag(for: target.app) {
             args = [flag]
+        } else if url == nil {
+            args = Browsers.newWindowArgs(for: target.app)
         }
 
-        log.info("open \(url.absoluteString, privacy: .public) in \(target.app, privacy: .public) args=\(args ?? [], privacy: .public)")
+        log.info("open \(url?.absoluteString ?? "new window", privacy: .public) in \(target.app, privacy: .public) args=\(args ?? [], privacy: .public)")
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         if let args {
             // Same as `open -na App --args ...`: a running browser receives the
             // arguments through its own single-instance handoff.
-            config.arguments = args + [url.absoluteString]
+            config.arguments = args + (url.map { [$0.absoluteString] } ?? [])
             config.createsNewApplicationInstance = true
             ws.openApplication(at: appURL, configuration: config) { _, error in report(error) }
-        } else {
+        } else if let url {
             ws.open([url], withApplicationAt: appURL, configuration: config) { _, error in report(error) }
+        } else if target.app == safariID, !NSRunningApplication.runningApplications(withBundleIdentifier: safariID).isEmpty {
+            newSafariWindow()
+        } else {
+            // A browser that isn't running opens a window as it launches.
+            ws.openApplication(at: appURL, configuration: config) { _, error in report(error) }
+        }
+    }
+
+    private static let safariID = "com.apple.Safari"
+
+    /// Safari takes no command-line flags, so a running Safari is asked over Apple Events.
+    /// macOS asks once (per build, as with Chrome's data) whether Link Router may control Safari.
+    private static func newSafariWindow() {
+        var error: NSDictionary?
+        NSAppleScript(source: "tell application id \"\(safariID)\"\nmake new document\nactivate\nend tell")?
+            .executeAndReturnError(&error)
+        if let error {
+            log.error("Safari new window failed: \(error, privacy: .public)")
+            fail("Safari didn't open a new window: \(error[NSAppleScript.errorMessage] ?? "unknown error"). "
+                 + "Allow Link Router to control Safari in System Settings → Privacy & Security → Automation.")
         }
     }
 

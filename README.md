@@ -17,8 +17,9 @@ It does the same for `mailto:` links, so "email us" buttons open the webmail you
 - A keyboard-first picker for all your Chrome profiles, Chrome Guest, and any other installed browser: Safari, Firefox, Firefox Developer Edition, Brave, Edge.
 - Open any choice in an incognito or private window with `⇧`.
 - Build a rule right from the picker by clicking the parts of the URL you want it to match.
+- Open a new window in any profile or browser without a link, from a global shortcut or from Raycast.
 - One plain JSON config file. Changes apply on the next link, with no restart.
-- No dependencies and no network access. About 1,300 lines of Swift.
+- No dependencies and no network access. About 1,500 lines of Swift.
 
 ## Requirements
 
@@ -65,6 +66,32 @@ To update later, run `git pull && ./build.sh --install`.
 - Hold `⌥` while clicking a link to get the picker even when a rule matches.
 - **Open Link from Clipboard** in the menu shows the picker for a URL (or email address) you've copied.
 
+## New window without a link
+
+The same picker can open an empty new window in a profile or browser. Open it with **New Window…** in the menu, with a global shortcut, or with a `link-router://` URL from Raycast or any other launcher. Keys: `1`–`9`, `⇧` for private, `G` for guest, `esc` to cancel.
+
+**Global shortcut.** Add `hotkey` to the config, then restart Link Router (quit it from the menu and open it again). The shortcut is read only at launch:
+
+```json
+"hotkey": "ctrl+opt+cmd+n"
+```
+
+Modifiers are `cmd`, `ctrl`, `opt` and `shift`. The key is a letter, digit, punctuation key, `space`, `return`, `tab` or `f1`–`f12`, by its position on a US keyboard. macOS doesn't allow shortcuts whose only modifiers are `opt` or `opt+shift`.
+
+**URLs.** Opening these URLs (e.g. `open 'link-router://new?profile=Work'`) triggers Link Router:
+
+| URL | Opens |
+|---|---|
+| `link-router://new` | The new-window picker |
+| `link-router://new?profile=Work` | A new window in the Chrome profile `Work` (display name or directory) |
+| `link-router://new?profile=Work&private` | A new Incognito window in that profile |
+| `link-router://new?guest` | A new Chrome Guest window |
+| `link-router://new?app=org.mozilla.firefox` | A new window in another browser, by bundle ID. Add `&private` for a private window. |
+
+**Raycast.** Run **Create Quicklink**, give it a name such as "Chrome: Work", and use one of the URLs above as the link. You can then search for it, or assign it an alias or hotkey in Raycast Settings → Extensions → Quicklinks. Make one per profile, plus one for `link-router://new` to get the picker. With `link-router://new?profile={argument name="Profile"}`, a single quicklink asks you for the profile name.
+
+Safari has no command-line flag for a new window, so Link Router asks it over Apple Events. The first time, macOS asks whether Link Router may control Safari. As with Chrome's data, it asks again after each rebuild.
+
 ## Rules
 
 Rules live in `~/.config/link-router/config.json`. Open it with **Edit Rules…** in the menu. The file is reread on every link, so changes apply immediately. The first matching rule wins.
@@ -93,6 +120,7 @@ Rules live in `~/.config/link-router/config.json`. Open it with **Edit Rules…*
 | `target.guest` | `true` opens a Chrome Guest window. |
 | `defaultTarget` | Where links go when no rule matches. Leave it `null` to always show the picker. |
 | `hiddenApps` | Bundle IDs of browsers to leave out of the picker. |
+| `hotkey` | Global shortcut for the new-window picker, such as `"ctrl+opt+cmd+n"`. See [New window without a link](#new-window-without-a-link). |
 
 **Common bundle IDs:**
 

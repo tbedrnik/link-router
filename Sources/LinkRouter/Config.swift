@@ -48,6 +48,8 @@ struct Config: Codable {
     var hiddenApps: [String]?
     /// Webmails for mailto: links, in picker order.
     var mail: [MailAccount]?
+    /// Global shortcut for the "new window" picker, e.g. "ctrl+opt+cmd+n". Read at launch only.
+    var hotkey: String?
 
     func target(for url: URL, source: String?) -> Target? {
         rules.first { $0.matches(url, source: source) }?.target ?? defaultTarget
