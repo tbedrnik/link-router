@@ -37,7 +37,8 @@ enum Choice: Identifiable {
 }
 
 final class PickerModel: ObservableObject {
-    let request: LinkRequest
+    /// nil when there's no link and the picker opens a new window.
+    let request: LinkRequest?
     let choices: [Choice]
     let warnings: [String]
     let hostLabels: [String]
@@ -50,17 +51,18 @@ final class PickerModel: ObservableObject {
     @Published var hovered: String?
     var onFinish: (Target?) -> Void = { _ in }
 
-    init(request: LinkRequest, choices: [Choice], warnings: [String]) {
+    init(request: LinkRequest?, choices: [Choice], warnings: [String]) {
         self.request = request
         self.choices = choices
         self.warnings = warnings
-        hostLabels = (request.url.host ?? "").split(separator: ".").map(String.init)
-        pathSegments = request.url.path.split(separator: "/").map(String.init)
+        hostLabels = (request?.url.host ?? "").split(separator: ".").map(String.init)
+        pathSegments = (request?.url.path ?? "").split(separator: "/").map(String.init)
     }
 
     /// Default rule: the host without "www." (rules also match subdomains).
     var host: String {
-        let h = request.url.host ?? request.url.absoluteString
+        guard let url = request?.url else { return "" }
+        let h = url.host ?? url.absoluteString
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
 
@@ -69,8 +71,9 @@ final class PickerModel: ObservableObject {
     }
 
     func copy() {
+        guard let url = request?.url else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(request.url.absoluteString, forType: .string)
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
         copied = true
     }
 
@@ -179,10 +182,13 @@ final class PickerController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var model: PickerModel?
     private var monitor: Any?
-    private var queue: [LinkRequest] = []
+    private var queue: [LinkRequest?] = []
 
-    func show(_ request: LinkRequest) {
-        queue.append(request)
+    /// Shows the picker for `request`, or for a new window when it's nil.
+    func show(_ request: LinkRequest?) {
+        // Pressing the new-window shortcut again just brings the picker back instead of queueing another.
+        let newWindowPending = (panel != nil && model?.request == nil) || queue.contains { $0 == nil }
+        if request != nil || !newWindowPending { queue.append(request) }
         if let panel {
             panel.makeKeyAndOrderFront(nil)
         } else {
@@ -236,11 +242,11 @@ final class PickerController: NSObject, NSWindowDelegate {
         switch event.keyCode {
         case 53: // esc
             finish(model.request, nil)
-        case 8 where mods.contains(.command): // ⌘C
+        case 8 where mods.contains(.command) && model.request != nil: // ⌘C
             model.copy()
         case 5 where mods.isEmpty: // G
             model.pick(.guest)
-        case 15 where mods.isEmpty: // R
+        case 15 where mods.isEmpty && model.request != nil: // R
             model.remember.toggle()
         default:
             guard let n = digitKeys[event.keyCode], n <= model.choices.count,
@@ -250,7 +256,7 @@ final class PickerController: NSObject, NSWindowDelegate {
         return nil
     }
 
-    private func finish(_ request: LinkRequest, _ target: Target?) {
+    private func finish(_ request: LinkRequest?, _ target: Target?) {
         guard panel != nil else { return }
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
@@ -258,12 +264,12 @@ final class PickerController: NSObject, NSWindowDelegate {
         panel = nil
         model = nil
         p?.close()
-        if let target { Launcher.open(request.url, in: target) }
+        if let target { Launcher.open(request?.url, in: target) }
         presentNext()
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let request = model?.request { finish(request, nil) }
+        if let model { finish(model.request, nil) }
     }
 }
 
@@ -287,8 +293,9 @@ struct PickerView: View {
                 }
             }
             .padding(.top, 26)
-            ruleBar.padding(.top, 26)
-            Text("1–9 open · ⇧ private · G guest · R remember · ⌘C copy · esc cancel")
+            if model.request != nil { ruleBar.padding(.top, 26) }
+            Text(model.request == nil ? "1–9 open · ⇧ private · G guest · esc cancel"
+                                      : "1–9 open · ⇧ private · G guest · R remember · ⌘C copy · esc cancel")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
                 .padding(.top, 16)
@@ -302,20 +309,25 @@ struct PickerView: View {
 
     private var header: some View {
         VStack(spacing: 10) {
-            if let icon = model.request.source?.icon {
-                Image(nsImage: icon).resizable().frame(width: 40, height: 40)
+            if let request = model.request {
+                if let icon = request.source?.icon {
+                    Image(nsImage: icon).resizable().frame(width: 40, height: 40)
+                } else {
+                    Image(systemName: "link.circle.fill").font(.system(size: 36)).foregroundStyle(Color.accentColor)
+                }
+                Text("Open \(model.host) in…").font(.system(size: 21))
+                URLSegmentsView(model: model)
+                    .help(request.url.absoluteString)
+                HStack(spacing: 6) {
+                    if let name = request.source?.localizedName { Text("from \(name)") }
+                    if model.copied { Text("· copied").foregroundStyle(.green) }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
             } else {
-                Image(systemName: "link.circle.fill").font(.system(size: 36)).foregroundStyle(Color.accentColor)
+                Image(systemName: "macwindow.badge.plus").font(.system(size: 32)).foregroundStyle(Color.accentColor)
+                Text("New window in…").font(.system(size: 21))
             }
-            Text("Open \(model.host) in…").font(.system(size: 21))
-            URLSegmentsView(model: model)
-                .help(model.request.url.absoluteString)
-            HStack(spacing: 6) {
-                if let name = model.request.source?.localizedName { Text("from \(name)") }
-                if model.copied { Text("· copied").foregroundStyle(.green) }
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(.tertiary)
             ForEach(model.warnings, id: \.self) { w in
                 Label(w, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12))
@@ -350,7 +362,7 @@ struct URLSegmentsView: View {
     }
 
     private var tokens: [Token] {
-        let url = model.request.url
+        guard let url = model.request?.url else { return [] }
         var t: [Token] = [.text((url.scheme ?? "") + "://")]
         for i in model.hostLabels.indices {
             if i > 0 { t.append(.text(".")) }
